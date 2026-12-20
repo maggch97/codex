@@ -11,7 +11,7 @@ env:
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
   CARGO_PROFILE_RELEASE_STRIP: symbols
   CARGO_PROFILE_RELEASE_DEBUG: '0'
-  CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: '0'
   CARGO_NET_RETRY: '5'
 jobs:
   build:
@@ -45,6 +45,8 @@ jobs:
       - working-directory: codex-rs
         run: |
           rustup toolchain install "$(awk -F'"' '/^channel =/{print $2}' rust-toolchain.toml)" --profile minimal
+          # 同上游 rust-release.yml，发布标签只更新 Cargo.toml 里的工作区版本。
+          cargo update --workspace
           cargo build --locked --release -p codex-apply-patch --bin apply_patch
       - run: |
           set -euo pipefail
@@ -53,7 +55,7 @@ jobs:
           cd out
           printf '%s\n' '*** Begin Patch' '*** Add File: test.txt' '+hello' '*** End Patch' | ./${{ matrix.exe }}
           printf '%s\n' '*** Begin Patch' '*** Update File: test.txt' '@@' '-hello' '+world' '*** End Patch' | ./${{ matrix.exe }}
-          grep -qx world test.txt
+          test "$(tr -d '\r\n' < test.txt)" = world
           tar czf ../apply_patch-${{ matrix.platform }}.tar.gz ${{ matrix.exe }} LICENSE NOTICE
       - uses: actions/upload-artifact@v4
         with:
