@@ -1,0 +1,77 @@
+name: Standalone apply_patch
+on:
+  push:
+    branches: [standalone-apply-patch]
+permissions:
+  contents: read
+env:
+  CODEX_VERSION: '0.174.0'
+  UPSTREAM: 2d42293d1d32079068f1e4ed8aa70fdbf146ec01
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+  CARGO_PROFILE_RELEASE_STRIP: symbols
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+  CARGO_NET_RETRY: '5'
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, platform: linux-x64, exe: apply_patch }
+          - { os: windows-2025, platform: windows-x64, exe: apply_patch.exe }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - if: runner.os == 'Windows'
+        run: git config --global core.longpaths true
+      - uses: actions/checkout@v4
+        with:
+          repository: openai/codex
+          ref: rust-v${{ env.CODEX_VERSION }}
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$UPSTREAM"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libcap-dev libasound2-dev libssl-dev protobuf-compiler
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install protoc nasm -y --no-progress
+          "C:\Program Files\NASM" >> $env:GITHUB_PATH
+      - working-directory: codex-rs
+        run: |
+          rustup toolchain install "$(awk -F'"' '/^channel =/{print $2}' rust-toolchain.toml)" --profile minimal
+          cargo build --locked --release -p codex-apply-patch --bin apply_patch
+      - run: |
+          set -euo pipefail
+          mkdir out
+          cp codex-rs/target/release/${{ matrix.exe }} LICENSE NOTICE out/
+          cd out
+          printf '%s\n' '*** Begin Patch' '*** Add File: test.txt' '+hello' '*** End Patch' | ./${{ matrix.exe }}
+          printf '%s\n' '*** Begin Patch' '*** Update File: test.txt' '@@' '-hello' '+world' '*** End Patch' | ./${{ matrix.exe }}
+          grep -qx world test.txt
+          tar czf ../apply_patch-${{ matrix.platform }}.tar.gz ${{ matrix.exe }} LICENSE NOTICE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: apply_patch-*.tar.gz
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum apply_patch-*.tar.gz | tee SHA256SUMS
+          gh release create "apply-patch-v$CODEX_VERSION" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "apply_patch $CODEX_VERSION" --notes "Built from https://github.com/openai/codex/commit/$UPSTREAM with cargo build --locked -p codex-apply-patch" apply_patch-*.tar.gz SHA256SUMS
