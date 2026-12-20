@@ -35,6 +35,11 @@ jobs:
           ref: rust-v${{ env.CODEX_VERSION }}
           persist-credentials: false
       - run: test "$(git rev-parse HEAD)" = "$UPSTREAM"
+      - uses: actions/checkout@v4
+        with:
+          path: standalone
+          persist-credentials: false
+      - run: cp standalone/entry.rs codex-rs/apply-patch/src/main.rs
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libcap-dev libasound2-dev libssl-dev protobuf-compiler
       - if: runner.os == 'Windows'
@@ -53,6 +58,9 @@ jobs:
           mkdir out
           cp codex-rs/target/release/${{ matrix.exe }} LICENSE NOTICE out/
           cd out
+          printf '%s\n' '*** Begin Patch' '*** Add File: a b' '+hello' '*** Update File: old' '*** Move to: new' '@@' '-a' '+b' '*** Delete File: z' '*** End Patch' | ./${{ matrix.exe }} --list-paths > paths
+          printf 'a b\0old\0new\0z\0' | cmp - paths
+          test ! -e 'a b'
           printf '%s\n' '*** Begin Patch' '*** Add File: test.txt' '+hello' '*** End Patch' | ./${{ matrix.exe }}
           printf '%s\n' '*** Begin Patch' '*** Update File: test.txt' '@@' '-hello' '+world' '*** End Patch' | ./${{ matrix.exe }}
           test "$(tr -d '\r\n' < test.txt)" = world
@@ -76,4 +84,4 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum apply_patch-*.tar.gz | tee SHA256SUMS
-          gh release create "apply-patch-v$CODEX_VERSION" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "apply_patch $CODEX_VERSION" --notes "Built from https://github.com/openai/codex/commit/$UPSTREAM with cargo build --locked -p codex-apply-patch" apply_patch-*.tar.gz SHA256SUMS
+          gh release create "apply-patch-v$CODEX_VERSION-r2" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "apply_patch $CODEX_VERSION r2" --notes "Built from https://github.com/openai/codex/commit/$UPSTREAM with a --list-paths entry point using the upstream parser. Normal execution uses codex_apply_patch::main." apply_patch-*.tar.gz SHA256SUMS
